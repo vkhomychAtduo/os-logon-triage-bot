@@ -331,6 +331,7 @@ def triage():
 
     if not new_tickets:
         print("No new backlog tickets found.")
+        save_state(state)
         return
 
     print(f"Found {len(new_tickets)} new ticket(s) to triage.")
