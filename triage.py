@@ -330,21 +330,52 @@ def triage():
     print(f"JQL returned {len(tickets)} ticket(s): {[t['key'] for t in tickets]}")
     print(f"Already processed: {sorted(processed_ids)}")
     new_tickets = [t for t in tickets if t["key"] not in processed_ids]
+    recheck_tickets = [t for t in tickets if t["key"] in processed_ids]
 
-    if not new_tickets:
-        if tickets:
-            print(f"No new tickets — all {len(tickets)} already processed.")
-        else:
-            print("No new backlog tickets found — JQL returned 0 results.")
+    if not new_tickets and not recheck_tickets:
+        print("No new backlog tickets found — JQL returned 0 results.")
         save_state(state)
         return
 
-    print(f"Found {len(new_tickets)} new ticket(s) to triage.")
+    if not new_tickets:
+        print(f"No new tickets — {len(recheck_tickets)} already-processed ticket(s) still in Backlog, re-checking.")
+
+    if new_tickets:
+        print(f"Found {len(new_tickets)} new ticket(s) to triage.")
 
     moved_to_dev = []
     moved_to_pending = []
+    moved_to_ready = []
     skipped = []
     errors = []
+
+    # Re-check already-processed tickets still stuck in Backlog
+    for ticket in recheck_tickets:
+        key = ticket["key"]
+        summary = ticket["fields"].get("summary", "")
+        print(f"\nRe-checking {key}: {summary}")
+        try:
+            missing_regex = check_missing(ticket)
+            if len(missing_regex) <= 3:
+                text = extract_text(ticket)
+                try:
+                    missing = claude_check_missing(text)
+                except Exception as e:
+                    print(f"  [WARN] Bedrock call failed, using regex results: {e}")
+                    missing = missing_regex
+            else:
+                missing = missing_regex
+
+            if not missing:
+                print(f"  Now complete — moving to Ready to investigate.")
+                ok = transition_issue(key, "ready to investigate")
+                if ok:
+                    moved_to_ready.append(key)
+            else:
+                print(f"  Still missing: {', '.join(missing)} — leaving in Backlog.")
+        except Exception as e:
+            print(f"  [ERROR] Failed to re-check {key}: {e}")
+            errors.append(key)
 
     for ticket in new_tickets:
         key = ticket["key"]
@@ -406,6 +437,7 @@ def triage():
     print(f"Processed:                     {len(new_tickets)} new tickets")
     print(f"Moved to Selected for Dev:     {moved_to_dev or 'none'}")
     print(f"Moved to Pending External:     {moved_to_pending or 'none'}")
+    print(f"Moved to Ready to Investigate: {moved_to_ready or 'none'}")
     print(f"Skipped (recent comment):      {skipped or 'none'}")
     print(f"Errors:                        {errors or 'none'}")
     print("=" * 50)
