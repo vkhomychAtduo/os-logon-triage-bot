@@ -106,13 +106,18 @@ def fetch_backlog_tickets() -> list[dict]:
     tickets = []
     start = 0
     page_size = 50
-    fields = "summary,description,comment,assignee,reporter,status,labels,priority,created,updated,attachment"
+    fields = ["summary", "description", "comment", "assignee", "reporter",
+              "status", "labels", "priority", "created", "updated", "attachment"]
 
     while True:
-        data = jira_get(
-            "/rest/api/3/search",
-            params={"jql": JQL, "startAt": start, "maxResults": page_size, "fields": fields},
+        r = requests.post(
+            f"{JIRA_BASE}/rest/api/3/search/jql",
+            auth=JIRA_AUTH,
+            headers={"Content-Type": "application/json"},
+            json={"jql": JQL, "startAt": start, "maxResults": page_size, "fields": fields},
         )
+        r.raise_for_status()
+        data = r.json()
         issues = data.get("issues", [])
         tickets.extend(issues)
         if start + page_size >= data.get("total", 0):
