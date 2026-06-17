@@ -327,10 +327,15 @@ def triage():
 
     print("Fetching backlog tickets...")
     tickets = fetch_backlog_tickets()
+    print(f"JQL returned {len(tickets)} ticket(s): {[t['key'] for t in tickets]}")
+    print(f"Already processed: {sorted(processed_ids)}")
     new_tickets = [t for t in tickets if t["key"] not in processed_ids]
 
     if not new_tickets:
-        print("No new backlog tickets found.")
+        if tickets:
+            print(f"No new tickets — all {len(tickets)} already processed.")
+        else:
+            print("No new backlog tickets found — JQL returned 0 results.")
         save_state(state)
         return
 
