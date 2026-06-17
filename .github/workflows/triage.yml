@@ -1,0 +1,44 @@
+name: OS Logon Triage Bot
+
+on:
+  schedule:
+    # Every 15 minutes
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch: # Allow manual trigger from GitHub UI
+
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # needed to commit triage_state.json back to repo
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install requests boto3
+
+      - name: Run triage
+        env:
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: eu-west-1
+        run: python triage.py
+
+      - name: Commit updated state
+        run: |
+          git config user.name "os-logon-triage-bot"
+          git config user.email "triage-bot@users.noreply.github.com"
+          git add triage_state.json
+          git diff --staged --quiet || git commit -m "chore: update triage state [skip ci]"
+          git push
