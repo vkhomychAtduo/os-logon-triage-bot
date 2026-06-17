@@ -367,8 +367,8 @@ def triage():
                 missing = missing_regex
 
             if not missing:
-                print(f"  Now complete — moving to Ready to investigate.")
-                ok = transition_issue(key, "ready to investigate")
+                print(f"  Now complete — moving to Selected for Development.")
+                ok = transition_issue(key, "selected for development")
                 if ok:
                     moved_to_ready.append(key)
             else:
