@@ -103,6 +103,29 @@ def jira_put(path: str, body: dict) -> dict:
 
 
 def fetch_backlog_tickets() -> list[dict]:
+    # Diagnostic: verify the API token can see ZTCE-4571 directly
+    probe = requests.get(
+        f"{JIRA_BASE}/rest/api/3/issue/ZTCE-4571",
+        auth=JIRA_AUTH,
+        params={"fields": "summary,status,labels"},
+    )
+    print(f"  [DEBUG] Direct fetch ZTCE-4571: {probe.status_code} {probe.text[:300]}")
+
+    # Diagnostic: try minimal JQL
+    for test_jql in [
+        "project = ZTCE ORDER BY created ASC",
+        "project = ZTCE AND status = Backlog ORDER BY created ASC",
+        JQL,
+    ]:
+        r = requests.post(
+            f"{JIRA_BASE}/rest/api/3/search/jql",
+            auth=JIRA_AUTH,
+            headers={"Content-Type": "application/json"},
+            json={"jql": test_jql, "maxResults": 5, "fields": ["summary", "status", "labels"]},
+        )
+        total = r.json().get("total", "ERR") if r.ok else r.text[:200]
+        print(f"  [DEBUG] JQL '{test_jql[:60]}' → {r.status_code} total={total}")
+
     tickets = []
     page_size = 50
     fields = ["summary", "description", "comment", "assignee", "reporter",
