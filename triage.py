@@ -35,7 +35,7 @@ BEDROCK_MODEL = "anthropic.claude-sonnet-4-6"
 STATE_FILE = Path("triage_state.json")
 
 JQL = (
-    "project = ZTCE AND issueType = 10070 "
+    "project = ZTCE "
     "AND labels = os_logon_support_escalation "
     "AND status = Backlog ORDER BY created ASC"
 )
@@ -104,25 +104,31 @@ def jira_put(path: str, body: dict) -> dict:
 
 def fetch_backlog_tickets() -> list[dict]:
     tickets = []
-    start = 0
     page_size = 50
     fields = ["summary", "description", "comment", "assignee", "reporter",
               "status", "labels", "priority", "created", "updated", "attachment"]
+    next_page_token = None
 
     while True:
+        body = {"jql": JQL, "maxResults": page_size, "fields": fields}
+        if next_page_token:
+            body["nextPageToken"] = next_page_token
+
         r = requests.post(
             f"{JIRA_BASE}/rest/api/3/search/jql",
             auth=JIRA_AUTH,
             headers={"Content-Type": "application/json"},
-            json={"jql": JQL, "startAt": start, "maxResults": page_size, "fields": fields},
+            json=body,
         )
-        r.raise_for_status()
+        if not r.ok:
+            print(f"  [ERROR] Jira search failed {r.status_code}: {r.text}")
+            r.raise_for_status()
         data = r.json()
         issues = data.get("issues", [])
         tickets.extend(issues)
-        if start + page_size >= data.get("total", 0):
+        next_page_token = data.get("nextPageToken")
+        if not next_page_token or not issues:
             break
-        start += page_size
 
     return tickets
 
