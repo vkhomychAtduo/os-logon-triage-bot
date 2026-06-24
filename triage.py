@@ -40,18 +40,48 @@ JQL = (
     "AND status = Backlog ORDER BY created ASC"
 )
 
-CHECKLIST = [
+# Shared checklist items (same for both Windows and Mac)
+CHECKLIST_COMMON = [
     ("Akey", r"(?i)(akey|admin\s*key|application\s*key|DA[A-Z0-9]{16,})"),
-    ("Integration type", r"(?i)(rdp|local\s*logon|uac|password|smart\s*card|fido2|passwordless|integration\s*type)"),
+    ("Integration type", r"(?i)(rdp|local\s*logon|uac|password|smart\s*card|fido2|passwordless|integration\s*type|mac\s*logon|maclogon|screen\s*saver|screensaver)"),
     ("Ikey", r"(?i)(ikey|integration\s*key|DI[A-Z0-9]{16,})"),
-    ("Duo WinLogon version", r"(?i)(duo.*version|version.*duo|\d+\.\d+\.\d+)"),
-    ("OS / infrastructure versions", r"(?i)(windows\s*(10|11|server|\d{4})|server\s*20\d{2}|22h2|21h2|build\s*\d{5})"),
+    ("Duo version", r"(?i)(duo.*version|version.*duo|\d+\.\d+\.\d+)"),
+    ("OS / infrastructure versions", r"(?i)(windows\s*(10|11|server|\d{4})|server\s*20\d{2}|22h2|21h2|build\s*\d{5}|mac\s*os|macos|ventura|sonoma|sequoia|monterey|os\s*x|\d{2}\.\d+)"),
     ("Date/Time of issue", r"(?i)(\d{4}-\d{2}-\d{2}|\d{1,2}[/\-]\d{1,2}[/\-]\d{2,4}|yesterday|last\s*(week|month|monday|tuesday|wednesday|thursday|friday))"),
     ("Impacted usernames", r"(?i)(username|upn|user[:\s]+\w+@|affected\s*user|impacted\s*user)"),
-    ("WinLogon diagnostic ZIP", r"(?i)(winlogon.?diag|support\s*script|\.zip|diagnostic\s*(bundle|zip|log)|DuoSupport)"),
     ("Steps to reproduce", r"(?i)(steps?\s*to\s*(repro|reproduce)|how\s*to\s*repro|reproduction\s*steps?)"),
     ("Troubleshooting already taken", r"(?i)(troubleshoot|already\s*tried|steps?\s*taken|attempted|we\s*(tried|checked|verified))"),
 ]
+
+CHECKLIST_WINDOWS = CHECKLIST_COMMON + [
+    ("WinLogon diagnostic ZIP", r"(?i)(winlogon.?diag|support\s*script|\.zip|diagnostic\s*(bundle|zip|log)|DuoSupport)"),
+]
+
+CHECKLIST_MAC = CHECKLIST_COMMON + [
+    ("maclogon.log", r"(?i)(maclogon\.log|mac\s*logon\s*log|duo.*mac.*log|mac.*duo.*log|\/Library\/Logs\/Duo|unified\s*log|syslog)"),
+]
+
+# Patterns to detect whether a ticket is Mac or Windows
+MAC_PATTERN = r"(?i)(mac\s*logon|maclogon|macos|mac\s*os|os\s*x|ventura|sonoma|sequoia|monterey|darwin|macintosh|apple\s*mac)"
+WIN_PATTERN = r"(?i)(win\s*logon|winlogon|windows|rdp|win\s*(10|11)|server\s*20\d{2})"
+
+
+def detect_platform(ticket: dict) -> str:
+    """Return 'mac', 'windows', or 'unknown' based on ticket text."""
+    text = extract_text(ticket)
+    is_mac = bool(re.search(MAC_PATTERN, text))
+    is_win = bool(re.search(WIN_PATTERN, text))
+    if is_mac and not is_win:
+        return "mac"
+    if is_win and not is_mac:
+        return "windows"
+    # Check labels as tiebreaker
+    labels = ticket["fields"].get("labels") or []
+    if any("mac" in l.lower() for l in labels):
+        return "mac"
+    if any("win" in l.lower() for l in labels):
+        return "windows"
+    return "windows"  # default to Windows for this queue
 
 SKIP_COMMENT_WINDOW_DAYS = 7
 
@@ -241,8 +271,10 @@ def adf_to_text(node: dict) -> str:
 
 def check_missing(ticket: dict) -> list[str]:
     text = extract_text(ticket)
+    platform = detect_platform(ticket)
+    checklist = CHECKLIST_MAC if platform == "mac" else CHECKLIST_WINDOWS
     missing = []
-    for label, pattern in CHECKLIST:
+    for label, pattern in checklist:
         if not re.search(pattern, text):
             missing.append(label)
     return missing
@@ -271,13 +303,21 @@ def bedrock_client():
     return boto3.client("bedrock-runtime", region_name=AWS_REGION)
 
 
-def claude_check_missing(text: str) -> list[str]:
+def claude_check_missing(text: str, platform: str = "windows") -> list[str]:
     """
     Ask Claude via Bedrock to identify missing checklist items.
     Used as a fallback for tickets where regex is uncertain.
     """
     client = bedrock_client()
-    prompt = f"""You are triaging a Duo Windows Logon support escalation ticket.
+
+    if platform == "mac":
+        log_item = "8. maclogon.log (attached log file or mention of /Library/Logs/Duo, unified log, or maclogon.log)"
+        product = "Duo Mac Logon"
+    else:
+        log_item = "8. WinLogon diagnostic ZIP (attachment or mention of Winlogon-Diag / support script / DuoSupport.zip)"
+        product = "Duo Windows Logon"
+
+    prompt = f"""You are triaging a {product} support escalation ticket.
 
 Below is the full ticket text. Identify which of the following 10 required items are MISSING.
 Return ONLY a JSON array of missing item names, e.g. ["Akey", "Steps to reproduce"].
@@ -285,13 +325,13 @@ If all items are present, return an empty array [].
 
 Required items:
 1. Akey (Admin API key matching DA...)
-2. Integration type (RDP, Local logon, UAC, Password, Smart Card, FIDO2, etc.)
+2. Integration type (RDP, Local logon, UAC, Password, Smart Card, FIDO2, Mac Logon, Screensaver, etc.)
 3. Ikey (Integration key matching DI...)
-4. Duo WinLogon version (e.g. 5.2.1)
-5. OS / infrastructure versions (Windows version, Server version)
+4. Duo version (e.g. 5.2.1)
+5. OS / infrastructure versions (Windows/macOS version and build)
 6. Date/Time of issue
 7. Impacted usernames (at least one username or UPN)
-8. WinLogon diagnostic ZIP (attachment or mention of Winlogon-Diag / support script)
+{log_item}
 9. Steps to reproduce
 10. Troubleshooting steps already taken
 
@@ -355,11 +395,12 @@ def triage():
         summary = ticket["fields"].get("summary", "")
         print(f"\nRe-checking {key}: {summary}")
         try:
+            platform = detect_platform(ticket)
             missing_regex = check_missing(ticket)
             if len(missing_regex) <= 3:
                 text = extract_text(ticket)
                 try:
-                    missing = claude_check_missing(text)
+                    missing = claude_check_missing(text, platform)
                 except Exception as e:
                     print(f"  [WARN] Bedrock call failed, using regex results: {e}")
                     missing = missing_regex
@@ -394,13 +435,15 @@ def triage():
                 continue
 
             # Try regex first, fall back to Claude for uncertain cases
+            platform = detect_platform(ticket)
+            print(f"  Detected platform: {platform}")
             missing_regex = check_missing(ticket)
 
             if len(missing_regex) <= 3:
                 # Borderline — confirm with Claude
                 text = extract_text(ticket)
                 try:
-                    missing = claude_check_missing(text)
+                    missing = claude_check_missing(text, platform)
                 except Exception as e:
                     print(f"  [WARN] Bedrock call failed, using regex results: {e}")
                     missing = missing_regex
