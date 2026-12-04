@@ -132,6 +132,36 @@ def jira_put(path: str, body: dict) -> dict:
     return r.json() if r.content else {}
 
 
+def verify_jira_auth():
+    """Fail loudly if the Jira credentials are invalid or can't see ZTCE.
+
+    An expired/revoked API token can still make /search/jql return HTTP 200
+    with zero issues, so the job would "succeed" while triaging nothing.
+    """
+    r = requests.get(f"{JIRA_BASE}/rest/api/3/myself", auth=JIRA_AUTH)
+    if r.status_code != 200:
+        sys.exit(
+            f"[FATAL] Jira auth check failed: GET /rest/api/3/myself returned "
+            f"{r.status_code}: {r.text[:500]}\n"
+            f"Regenerate the API token and update the JIRA_API_TOKEN secret."
+        )
+    me = r.json()
+    if not me.get("accountId") or not me.get("active", False):
+        sys.exit(
+            f"[FATAL] Jira auth check failed: /myself returned no active user "
+            f"(accountId={me.get('accountId')!r}, active={me.get('active')!r}, "
+            f"accountType={me.get('accountType')!r})."
+        )
+    print(f"Authenticated to Jira as {me.get('displayName')} ({me['accountId']})")
+
+    r = requests.get(f"{JIRA_BASE}/rest/api/3/project/ZTCE", auth=JIRA_AUTH)
+    if r.status_code != 200:
+        sys.exit(
+            f"[FATAL] Authenticated user cannot access project ZTCE: "
+            f"GET /rest/api/3/project/ZTCE returned {r.status_code}: {r.text[:500]}"
+        )
+
+
 def fetch_backlog_tickets() -> list[dict]:
     tickets = []
     page_size = 50
@@ -364,6 +394,8 @@ Return only the JSON array, nothing else."""
 def triage():
     state = load_state()
     processed_ids: set = set(state.get("processed_ids", []))
+
+    verify_jira_auth()
 
     print("Fetching backlog tickets...")
     tickets = fetch_backlog_tickets()
